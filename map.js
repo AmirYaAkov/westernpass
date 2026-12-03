@@ -39,6 +39,86 @@
     return x.getImageData(0, 0, s, s);
   }
 
+  // ---------- moving wind streaks (NOAA GFS 10 m wind, wind.json) ----------
+  function startWind() {
+    var btn = document.getElementById('wind-toggle');
+    var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    load('wind.json').then(function (w) {
+      var cv = document.createElement('canvas');
+      cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
+      map.getCanvasContainer().appendChild(cv);
+      var ctx = cv.getContext('2d'), dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var on = !calm, moving = false, parts = [], raf = 0;
+      var la1 = w.la0 + (w.ny - 1) * w.d, lo1 = w.lo0 + (w.nx - 1) * w.d;
+      var COLORS = ['rgba(124,196,255,0.55)', 'rgba(200,230,255,0.8)', 'rgba(242,163,58,0.95)', 'rgba(255,107,94,1)'];
+      function bucket(mph) { return mph < 15 ? 0 : mph < 30 ? 1 : mph < 45 ? 2 : 3; }
+      function wind(lon, lat) {              // bilinear, m/s; null outside the grid
+        var x = (lon - w.lo0) / w.d, y = (lat - w.la0) / w.d;
+        if (x < 0 || y < 0 || x >= w.nx - 1 || y >= w.ny - 1) return null;
+        var i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, k = j * w.nx + i;
+        function b(a) { return a[k] * (1 - fx) * (1 - fy) + a[k + 1] * fx * (1 - fy) + a[k + w.nx] * (1 - fx) * fy + a[k + w.nx + 1] * fx * fy; }
+        return [b(w.u), b(w.v)];
+      }
+      function size() {
+        var c = map.getCanvas();
+        cv.width = c.clientWidth * dpr; cv.height = c.clientHeight * dpr;
+        cv.style.width = c.clientWidth + 'px'; cv.style.height = c.clientHeight + 'px';
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      function seed(p) {
+        var c = map.getCanvas();
+        p.x = Math.random() * c.clientWidth; p.y = Math.random() * c.clientHeight;
+        p.age = Math.floor(Math.random() * 80);
+      }
+      function reset() {
+        size(); ctx.clearRect(0, 0, cv.width, cv.height);
+        var c = map.getCanvas(), n = Math.round(Math.min(3500, c.clientWidth * c.clientHeight / 260));
+        parts = []; for (var i = 0; i < n; i++) { var p = {}; seed(p); parts.push(p); }
+      }
+      function frame() {
+        raf = 0;
+        if (!on || moving) return;
+        var c = map.getCanvas(), W = c.clientWidth, H = c.clientHeight;
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.fillStyle = 'rgba(0,0,0,0.9)'; ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = 'source-over';
+        var paths = [[], [], [], []];
+        for (var i = 0; i < parts.length; i++) {
+          var p = parts[i];
+          if (++p.age > 90) { seed(p); continue; }
+          var ll = map.unproject([p.x, p.y]), uv = wind(ll.lng, ll.lat);
+          if (!uv) { seed(p); continue; }
+          var mph = Math.sqrt(uv[0] * uv[0] + uv[1] * uv[1]) * 2.237;
+          var nx = p.x + uv[0] * 0.22, ny = p.y - uv[1] * 0.22;
+          paths[bucket(mph)].push(p.x, p.y, nx, ny);
+          p.x = nx; p.y = ny;
+          if (nx < 0 || ny < 0 || nx > W || ny > H) seed(p);
+        }
+        ctx.lineWidth = 1.6;
+        for (var b = 0; b < 4; b++) {
+          var a = paths[b]; if (!a.length) continue;
+          ctx.strokeStyle = COLORS[b]; ctx.beginPath();
+          for (var j = 0; j < a.length; j += 4) { ctx.moveTo(a[j], a[j + 1]); ctx.lineTo(a[j + 2], a[j + 3]); }
+          ctx.stroke();
+        }
+        raf = requestAnimationFrame(frame);
+      }
+      function go() { if (!raf && on && !moving) raf = requestAnimationFrame(frame); }
+      map.on('movestart', function () { moving = true; ctx.clearRect(0, 0, cv.width, cv.height); });
+      map.on('moveend', function () { moving = false; reset(); go(); });
+      map.on('resize', function () { reset(); });
+      function label() { if (btn) { btn.textContent = on ? 'Wind animation: on' : 'Wind animation: off'; btn.setAttribute('aria-pressed', on); } }
+      if (btn) {
+        btn.hidden = false;
+        btn.addEventListener('click', function () { on = !on; label(); if (!on) ctx.clearRect(0, 0, cv.width, cv.height); else { reset(); go(); } });
+      }
+      var note = document.getElementById('wind-note');
+      if (note) note.textContent = 'Moving streaks: wind from NOAA\u2019s GFS model (' + w.model + '). Blue calm, white 15+, orange 30+, red 45+ mph.';
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) go(); });
+      label(); reset(); go();
+    }).catch(function () {});
+  }
+
   // the map may finish loading before or after the data: wait for both
   var ready = new Promise(function (res) { map.on('load', res); });
   Promise.all([load('map.json'), load('shapes/states.json'), ready]).then(function (r) {
@@ -152,6 +232,7 @@
           count('crash') + ' crashes, ' + al.length + ' weather warnings, ' + ps.length + ' passes with something to watch.' +
           (st ? ' <a href="' + base + 'states/' + st.toLowerCase() + '.html">' + esc(NAMES[st]) + ' details</a>' : '');
       }
+      startWind();
       if (pick) pick.addEventListener('change', function () { select(pick.value); });
       var back = document.getElementById('map-all');
       if (back) back.addEventListener('click', function () { select(''); });

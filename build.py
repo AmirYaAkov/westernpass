@@ -63,6 +63,7 @@ def gather():
     for name in READERS:
         events += run(name, getattr(feeds, name)) or []
     alerts = run("nws", feeds.nws_alerts, list(STATES)) or []
+    windgrid = run("gfs-wind", feeds.gfs_wind)
     for p in passes:
         p["wind"] = run(f"wind-{p['slug']}", feeds.nws_wind, p["grid"])
         if p.get("wsdot"):
@@ -72,7 +73,7 @@ def gather():
     events = [e for e in events if e["lat"] is not None and e["lon"] is not None
               and 30 <= e["lat"] <= 50 and -126 <= e["lon"] <= -100]      # the western states, roughly
     return {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "passes": passes, "events": events, "alerts": alerts, "status": status}
+            "passes": passes, "events": events, "alerts": alerts, "status": status, "windgrid": windgrid}
 
 
 # ---------- decide ----------
@@ -233,11 +234,13 @@ def map_html(depth, state=""):
     return f"""<section><h2>Live map</h2>
 <div class="maptools"><label for="map-pick">Zoom to</label>
 <select id="map-pick"><option value="">All states</option>{opts}</select>
-<button type="button" id="map-all">Show all states</button></div>
+<button type="button" id="map-all">Show all states</button>
+<button type="button" id="wind-toggle" aria-pressed="true" hidden>Wind animation: on</button></div>
 <div id="map" data-base="{up}" data-state="{state}" role="region" aria-label="Map of road conditions"></div>
 <p id="map-info" class="small"></p>
 <div class="legend small"><span class="muted">Passes: dot colour is the status, arrow points where the wind blows (orange 40+ mph gusts, red 50+). Shaded areas: weather warnings.</span></div>
 <div class="legend small">{legend}</div>
+<p class="muted small" id="wind-note"></p>
 <p class="muted small">Tap a state to zoom in; tap a dot for details. Pinch or scroll to zoom.</p></section>"""
 
 
@@ -397,6 +400,8 @@ def write_map(d):
         allz = []
     m["zoneShapes"] = [f for f in allz if f["properties"]["id"] in want]
     json.dump(m, open(os.path.join(OUT, "map.json"), "w"), separators=(",", ":"))
+    if d.get("windgrid"):
+        json.dump(d["windgrid"], open(os.path.join(OUT, "wind.json"), "w"), separators=(",", ":"))
     shutil.copy(os.path.join(HERE, "map.js"), os.path.join(OUT, "map.js"))
     os.makedirs(os.path.join(OUT, "shapes"), exist_ok=True)
     for f in ("states.json",):
@@ -412,7 +417,7 @@ def main(argv):
     else:
         d = gather()
     render(d)
-    slim = {**d, "passes": [{k: v for k, v in p.items() if k != "why"} for p in d["passes"]]}
+    slim = {**{k: v for k, v in d.items() if k != "windgrid"}, "passes": [{k: v for k, v in p.items() if k != "why"} for p in d["passes"]]}
     json.dump(slim, open(os.path.join(OUT, "data.json"), "w"), separators=(",", ":"))
     json.dump({"built": d["built"], "feeds": d["status"]}, open(os.path.join(OUT, "status.json"), "w"), indent=1)
     bad = [k for k, v in d["status"].items() if not v["ok"]]

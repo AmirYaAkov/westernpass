@@ -376,3 +376,87 @@ def montana():
                           lat=lat, lon=lon, source="MDT",
                           text=f"{p.get('location_description', '')}: {text}"))
     return out
+
+
+# ---------- wind grid for the animation: NOAA GFS 0.25 degree, 10 m wind (public domain) ----------
+
+def grib2_simple(data):
+    """Decode a GRIB2 file of simple-packed fields (what NOMADS' filter returns) into
+    [(shortName-ish, ni, nj, lat1, lon1, dlat, dlon, scan_north, values)], no libraries."""
+    import struct
+    out, i = [], 0
+    while True:
+        i = data.find(b"GRIB", i)
+        if i < 0:
+            return out
+        total = struct.unpack(">Q", data[i + 8:i + 16])[0]
+        msg, j = data[i:i + total], 16
+        grid = rep = None
+        param = None
+        while j < len(msg) - 4:
+            ln, num = struct.unpack(">IB", msg[j:j + 5])
+            sec = msg[j:j + ln]
+            if num == 3:
+                ni, nj = struct.unpack(">II", sec[30:38])
+                la1, lo1 = struct.unpack(">ii", sec[46:54])
+                di, dj = struct.unpack(">II", sec[63:71])
+                scan = sec[71]
+                grid = (ni, nj, la1 / 1e6, lo1 / 1e6, dj / 1e6, di / 1e6, bool(scan & 0x40))
+            elif num == 4:
+                param = (sec[9], sec[10])                      # (category, number): (2, 2) = U, (2, 3) = V
+            elif num == 5:
+                r = struct.unpack(">f", sec[11:15])[0]
+                def s16(b):
+                    v = struct.unpack(">H", b)[0]
+                    return -(v & 0x7FFF) if v & 0x8000 else v
+                rep = (r, s16(sec[15:17]), s16(sec[17:19]), sec[19], struct.unpack(">H", sec[9:11])[0])
+                if rep[4] != 0:
+                    raise ValueError(f"GRIB2 packing template {rep[4]} not supported")
+            elif num == 7:
+                r, e, d, nb, _ = rep
+                n = grid[0] * grid[1]
+                bits = int.from_bytes(sec[5:], "big")
+                total_bits = (ln - 5) * 8
+                vals = []
+                scale, dec = 2.0 ** e, 10.0 ** d
+                for k in range(n):
+                    x = (bits >> (total_bits - (k + 1) * nb)) & ((1 << nb) - 1) if nb else 0
+                    vals.append((r + x * scale) / dec)
+                out.append((param, *grid, vals))
+            j += ln
+        i += total
+
+
+def gfs_wind(step=2):
+    """Latest GFS 10 m wind over the western states, every `step` x 0.25 degrees.
+    Returns {la0, lo0, d, nx, ny, u, v, valid}: rows from south to north, m/s."""
+    now = dt.datetime.now(dt.timezone.utc)
+    for back in range(0, 30, 6):                           # newest cycle that is out (about 4 h after its time)
+        cyc = (now - dt.timedelta(hours=back + 4)).replace(minute=0, second=0, microsecond=0)
+        cyc = cyc.replace(hour=cyc.hour - cyc.hour % 6)
+        fh = round((now - cyc).total_seconds() / 3600)
+        url = ("https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?"
+               f"dir=%2Fgfs.{cyc:%Y%m%d}%2F{cyc:%H}%2Fatmos&file=gfs.t{cyc:%H}z.pgrb2.0p25.f{fh:03d}"
+               "&var_UGRD=on&var_VGRD=on&lev_10_m_above_ground=on&subregion=&toplat=50&leftlon=234&rightlon=259&bottomlat=30")
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                data = r.read()
+        except Exception:                                     # noqa: BLE001  not out yet: try the cycle before
+            continue
+        fields = {p: rest for p, *rest in grib2_simple(data)}
+        if (2, 2) not in fields or (2, 3) not in fields:
+            continue
+        ni, nj, la1, lo1, dla, dlo, north, uu = fields[(2, 2)]
+        vv = fields[(2, 3)][-1]
+        rows = range(0, nj, step)
+        cols = range(0, ni, step)
+        pick = lambda a: [round(a[r * ni + c], 1) for r in rows for c in cols]      # noqa: E731
+        la0 = la1 if north else la1 - (nj - 1) * dla
+        if not north:                                       # make rows run south to north
+            uu = [x for r in reversed(range(nj)) for x in uu[r * ni:(r + 1) * ni]]
+            vv = [x for r in reversed(range(nj)) for x in vv[r * ni:(r + 1) * ni]]
+        return {"la0": la0, "lo0": lo1 - 360 if lo1 > 180 else lo1, "d": dla * step, "nx": len(cols), "ny": len(rows),
+                "u": pick(uu), "v": pick(vv), "valid": (cyc + dt.timedelta(hours=fh)).isoformat(),
+                "model": f"GFS {cyc:%Y-%m-%d %H}z +{fh} h"}
+    raise RuntimeError("no GFS cycle answered")
