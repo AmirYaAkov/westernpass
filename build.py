@@ -76,6 +76,33 @@ def gather():
             "passes": passes, "events": events, "alerts": alerts, "status": status, "windgrid": windgrid}
 
 
+# ---------- places: truck stops, rest areas, weigh stations (OpenStreetMap, refreshed weekly) ----------
+
+import re as _re
+PLACE_CLOSED = {"rest": _re.compile(r"rest (area|stop)", _re.I),
+                "weigh": _re.compile(r"weigh station|port of entry|\bPOE\b|scale house|inspection station", _re.I)}
+SHUT = _re.compile(r"\bclosed\b|closure", _re.I)
+
+
+def places_with_status(events):
+    """places.json, each rest area and weigh station marked closed when a state feed says so nearby."""
+    try:
+        places = json.load(open(os.path.join(HERE, "places.json")))
+    except (OSError, ValueError):
+        return []
+    for e in events:
+        for k, rx in PLACE_CLOSED.items():
+            if rx.search(e["text"]) and SHUT.search(e["text"]):
+                near = [p for p in places if p["k"] == k and p["s"] == e["state"]]
+                if not near:
+                    continue
+                best = min(near, key=lambda p: km((p["la"], p["lo"]), (e["lat"], e["lon"])))
+                if km((best["la"], best["lo"]), (e["lat"], e["lon"])) <= 8:
+                    best["closed"] = e["text"][:200]
+                    best["src"] = e["source"]
+    return places
+
+
 # ---------- decide ----------
 
 RANK = ["CLOSED", "CHAINS", "HIGH WIND", "RESTRICTED", "WINDY", "CAUTION", "NO REPORTS", "NO ROAD DATA"]
@@ -183,6 +210,8 @@ td.r{font-weight:700;color:#fff;white-space:nowrap}
 .maplibregl-popup .maplibregl-popup-content{background:#182029;color:#e8edf2;font-size:16px;line-height:1.4;border:1px solid #3a4652;padding:12px 30px 12px 14px}
 .maplibregl-popup .maplibregl-popup-content a{color:#7cc4ff}.maplibregl-popup-close-button{color:#e8edf2;font-size:22px;width:30px;height:30px}
 .maplibregl-popup-tip{border-top-color:#182029!important;border-bottom-color:#182029!important}
+.layers label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid #3a4652;border-radius:8px;background:#182029}
+.layers input{width:20px;height:20px}
 footer{border-top:1px solid #2a323b;padding-top:18px;color:#9fb0c0;font-size:15px;display:flex;flex-direction:column;gap:6px}
 """
 
@@ -211,7 +240,7 @@ def page(title, desc, body, built, path, depth=0):
 <div class="upd"><span class="muted">Updated</span><br><b id="ago" data-t="{esc(built)}">{esc(built[:16].replace('T', ' '))} UTC</b></div></header>
 {body}
 <footer><p>Not an official source. Always check the state's 511 and the road signs before you commit to a pass.</p>
-<p>Data: Caltrans, CHP, ODOT TripCheck, WSDOT, CDOT COtrip, NDOT, UDOT, ITD, ADOT, MDT, NMDOT, National Weather Service. Map: OpenFreeMap, OpenStreetMap contributors.</p>
+<p>Data: Caltrans, CHP, ODOT TripCheck, WSDOT, CDOT COtrip, NDOT, UDOT, ITD, ADOT, MDT, NMDOT, National Weather Service. Map, truck stops, rest areas and weigh stations: OpenFreeMap and © OpenStreetMap contributors (ODbL). Wind: NOAA GFS.</p>
 {f'<p><a class="give" href="{esc(DONATE_URL)}" rel="noopener">Buy the driver who built this a coffee</a></p>' if DONATE_URL else ''}
 </footer></div>{AGO_JS}</body></html>
 """
@@ -236,6 +265,11 @@ def map_html(depth, state=""):
 <select id="map-pick"><option value="">All states</option>{opts}</select>
 <button type="button" id="map-all">Show all states</button>
 <button type="button" id="wind-toggle" aria-pressed="true" hidden>Wind animation: on</button></div>
+<div class="maptools layers" role="group" aria-label="Show on the map">
+<label><input type="checkbox" data-layer="truckstop" checked> Truck stops</label>
+<label><input type="checkbox" data-layer="rest" checked> Rest areas</label>
+<label><input type="checkbox" data-layer="weigh" checked> Weigh stations</label>
+<label><input type="checkbox" data-layer="parking"> Truck parking lots</label></div>
 <div id="map" data-base="{up}" data-state="{state}" role="region" aria-label="Map of road conditions"></div>
 <p id="map-info" class="small"></p>
 <div class="legend small"><span class="muted">Passes: dot colour is the status, arrow points where the wind blows (orange 40+ mph gusts, red 50+). Shaded areas: weather warnings.</span></div>
@@ -277,13 +311,13 @@ def alerts_html(alerts):
 
 
 LABEL = {"closure": "Closed", "lanes": "Lanes closed", "chains": "Chains", "crash": "Crash", "incident": "Incident",
-         "restriction": "Restriction", "roadwork": "Roadwork", "conditions": "Conditions"}
+         "restriction": "Restriction", "roadwork": "Roadwork", "conditions": "Conditions", "facility": "Facility closed"}
 
 
 def events_html(events, with_state):
     keep = [e for e in events if e["road"].startswith(("I-", "US-"))
             and (e["major"] or e["kind"] == "lanes" and e["road"].startswith("I-"))
-            and e["kind"] not in ("conditions", "roadwork")]
+            and e["kind"] not in ("conditions", "roadwork", "facility")]
     keep.sort(key=lambda e: (e["state"], int(e["road"].split("-")[1]) if e["road"].split("-")[1].isdigit() else 0,
                              e["road"], e["kind"]))
     if not keep:
@@ -293,6 +327,23 @@ def events_html(events, with_state):
                    f'<td class="r">{esc(e["road"])}</td><td>{esc(LABEL[e["kind"]])}</td><td>{esc(e["text"])}</td>'
                    f'<td class="small muted">{esc(e["source"])}</td></tr>' for e in keep[:150])
     return f'<div class="tbl"><table><thead>{head}</thead><tbody>{rows}</tbody></table></div>'
+
+
+def places_html(places, many):
+    if not places:
+        return ""
+    shut = [p for p in places if p.get("closed")]
+    count = lambda k: sum(1 for p in places if p["k"] == k)                     # noqa: E731
+    rows = "".join(f'<tr>{f"<td>{p[chr(115)]}</td>" if many else ""}<td class="r">{esc(p["n"])}</td>'
+                   f'<td>{"Rest area" if p["k"] == "rest" else "Weigh station"}</td><td>{esc(p["closed"])}</td>'
+                   f'<td class="small muted">{esc(p.get("src", ""))}</td></tr>' for p in shut)
+    head = ("<th>State</th>" if many else "") + "<th>Name</th><th>Type</th><th>Reported</th><th>Source</th>"
+    table = (f'<div class="tbl"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>' if shut else
+             '<p class="muted">No rest area or weigh station closures reported by the states right now.</p>')
+    return (f'<section><h2>Rest areas and weigh stations</h2>{table}'
+            f'<p class="muted small">On the map: {count("truckstop")} truck stops, {count("rest")} rest areas, '
+            f'{count("weigh")} weigh stations and ports of entry, {count("parking")} truck parking lots, from OpenStreetMap. '
+            f'Closed only when a state reports it; weigh station open/closed status is mostly not published.</p></section>')
 
 
 def down_html(status, states=None):
@@ -324,6 +375,7 @@ def render(d):
     built, events, alerts, status = d["built"], d["events"], d["alerts"], d["status"]
     for p in d["passes"]:
         p["status"], p["why"] = judge(p, events)
+    d["places"] = places_with_status(events)
     os.makedirs(os.path.join(OUT, "states"), exist_ok=True)
     os.makedirs(os.path.join(OUT, "passes"), exist_ok=True)
     open(os.path.join(OUT, "style.css"), "w").write(CSS)
@@ -337,7 +389,8 @@ def render(d):
         return (nav(on, depth) + down_html(status, states) + map_html(depth, "" if on == "all" else on) +
                 f'<section><h2>Mountain passes</h2><div class="grid">{"".join(pass_card(p, depth) for p in ps)}</div></section>'
                 + ad + f'<section><h2>Wind, winter storm and dust warnings</h2>{alerts_html(al)}</section>'
-                + f'<section><h2>Closures, crashes and chain controls</h2>{no_feed_note(states)}{events_html(ev, len(states) > 1)}</section>')
+                + f'<section><h2>Closures, crashes and chain controls</h2>{no_feed_note(states)}{events_html(ev, len(states) > 1)}</section>'
+                + places_html([p for p in d["places"] if p["s"] in states], len(states) > 1))
 
     allst = list(STATES)
     open(os.path.join(OUT, "index.html"), "w").write(page(
@@ -392,6 +445,7 @@ def write_map(d):
                      "lo": round(e["lon"], 4), "src": e["source"]} for e in ev],
          "alerts": [{"event": a["event"], "zones": a.get("zones", []), "states": a["states"], "ends": a.get("ends"),
                      "area": a["area"]} for a in d["alerts"]]}
+    m["places"] = d.get("places", [])
     # the shapes of only the zones under a warning right now (all 800 zones would be 4 MB)
     want = {z for a in d["alerts"] for z in a.get("zones", [])}
     try:

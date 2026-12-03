@@ -173,8 +173,47 @@
         'text-field': ['concat', ['get', 'name'], '\n', ['get', 'gustText']], 'text-size': 13, 'text-offset': [0, 1.4],
         'text-anchor': 'top', 'text-font': ['Noto Sans Bold']}, paint: {'text-color': '#fff', 'text-halo-color': '#101418', 'text-halo-width': 1.6}});
 
-      // taps
       function popup(lngLat, html) { new maplibregl.Popup({maxWidth: '320px'}).setLngLat(lngLat).setHTML(html).addTo(map); }
+
+      // truck stops, rest areas, weigh stations, truck parking (OpenStreetMap); shown from zoom 5.5
+      var PL = {truckstop: ['#4fc38a', 'T', 'Truck stop'], rest: ['#7cc4ff', 'R', 'Rest area'],
+                weigh: ['#c792ea', 'W', 'Weigh station / port of entry'], parking: ['#e8d36a', 'P', 'Truck parking']};
+      map.addSource('places', {type: 'geojson', data: {type: 'FeatureCollection', features: (data.places || []).map(function (p) {
+        return {type: 'Feature', geometry: {type: 'Point', coordinates: [p.lo, p.la]}, properties: {
+          k: p.k, n: p.n, b: p.b || '', cap: p.cap || 0, sh: !!p.sh, cat: !!p.cat, closed: p.closed || '', src: p.src || '', osm: p.osm || ''}};
+      })}});
+      Object.keys(PL).forEach(function (k) {
+        map.addLayer({id: 'pl-' + k, type: 'circle', source: 'places', minzoom: 5.5, filter: ['==', ['get', 'k'], k],
+          layout: {visibility: k === 'parking' ? 'none' : 'visible'}, paint: {
+          'circle-color': ['case', ['!=', ['get', 'closed'], ''], '#ff6b5e', PL[k][0]],
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5.5, 5, 10, 10], 'circle-stroke-color': '#101418', 'circle-stroke-width': 1.5}}, 'events');
+        map.addLayer({id: 'pl-' + k + '-t', type: 'symbol', source: 'places', minzoom: 7.5, filter: ['==', ['get', 'k'], k],
+          layout: {visibility: k === 'parking' ? 'none' : 'visible', 'text-field': PL[k][1], 'text-size': 11,
+            'text-font': ['Noto Sans Bold'], 'text-allow-overlap': true}, paint: {'text-color': '#101418'}}, 'events');
+        map.on('click', 'pl-' + k, function (e) {
+          if (e.originalEvent._done) return;
+          var p = e.features[0].properties;
+          var lines = ['<b>' + esc(p.n) + '</b>', esc(PL[p.k][2]) + (p.b && p.b !== p.n ? ' · ' + esc(p.b) : '')];
+          if (p.closed) lines.push('<b style="color:#ff6b5e">Reported closed</b>: ' + esc(p.closed) + ' <span style="color:#8e9fae">(' + esc(p.src) + ')</span>');
+          if (p.cap) lines.push('Truck spaces: about ' + esc(p.cap));
+          if (p.cat) lines.push('Truck scale on site');
+          if (p.sh) lines.push('Showers');
+          lines.push('<span style="color:#8e9fae">From OpenStreetMap; may be out of date.</span>');
+          popup(e.lngLat, lines.join('<br>'));
+          e.originalEvent._done = true;
+        });
+        map.on('mouseenter', 'pl-' + k, function () { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', 'pl-' + k, function () { map.getCanvas().style.cursor = ''; });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('input[data-layer]'), function (cb) {
+        cb.addEventListener('change', function () {
+          var v = cb.checked ? 'visible' : 'none';
+          map.setLayoutProperty('pl-' + cb.dataset.layer, 'visibility', v);
+          map.setLayoutProperty('pl-' + cb.dataset.layer + '-t', 'visibility', v);
+        });
+      });
+
+      // taps
       map.on('click', 'pass-dot', function (e) {
         var p = e.features[0].properties;
         popup(e.lngLat, '<b>' + esc(p.name) + '</b> · ' + esc(p.road) + '<br><b style="color:' + STATUS[p.status] + '">' + esc(p.status) + '</b><br>' +

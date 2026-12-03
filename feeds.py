@@ -3,7 +3,8 @@ events, all in one shape:
 
     {id, state, kind, major, road, text, lat, lon, source}
 
-kind is one of: closure, lanes, chains, crash, incident, restriction, roadwork, conditions.
+kind is one of: closure, lanes, chains, crash, incident, restriction, roadwork, conditions,
+facility (a rest area or weigh station closed: not a road closure).
 A feed that fails raises; build.py records it and carries on with the rest.
 Standard library only, so the GitHub Actions job needs no installs.
 """
@@ -96,9 +97,19 @@ def caltrans():
                 end = 2 ** 40 if t.get("isClosureEndIndefinite") == "true" else int(t["closureEndEpoch"] or 0)
             except ValueError:
                 continue
-            if not (start <= now <= end) or c["facility"] != "Mainline":
+            if not (start <= now <= end):
                 continue
             full = c["typeOfClosure"] == "Full"
+            if c["facility"] == "Rest Area":
+                if full:                     # not a road closure: build.py marks the rest area itself closed
+                    out.append(ev(id="lcs:" + r["lcs"]["index"], state="CA", kind="facility", major=False,
+                                  road=road_of(b["beginRoute"]), lat=num(b["beginLatitude"]), lon=num(b["beginLongitude"]),
+                                  source="Caltrans", text=f"Rest area near {b['beginNearbyPlace']} closed ({c['typeOfWork'].lower()})"))
+                continue
+            if c["facility"] == "Conventional Hwy" and not full:
+                continue                     # two-lane highways: full closures only
+            if c["facility"] not in ("Mainline", "Conventional Hwy"):
+                continue
             road = road_of(b["beginRoute"])
             if not full and not re.search(r"\d", c.get("lanesClosed") or ""):
                 continue                     # shoulder-only work does not slow a truck
