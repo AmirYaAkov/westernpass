@@ -240,7 +240,7 @@ def page(title, desc, body, built, path, depth=0):
 <div class="upd"><span class="muted">Updated</span><br><b id="ago" data-t="{esc(built)}">{esc(built[:16].replace('T', ' '))} UTC</b></div></header>
 {body}
 <footer><p>Not an official source. Always check the state's 511 and the road signs before you commit to a pass.</p>
-<p>Data: Caltrans, CHP, ODOT TripCheck, WSDOT, CDOT COtrip, NDOT, UDOT, ITD, ADOT, MDT, NMDOT, National Weather Service. Map, truck stops, rest areas and weigh stations: OpenFreeMap and © OpenStreetMap contributors (ODbL). Wind: NOAA GFS.</p>
+<p>Data: Caltrans, CHP, ODOT TripCheck, WSDOT, CDOT COtrip, NDOT, UDOT, ITD, ADOT, MDT, NMDOT, National Weather Service. Map, truck stops, rest areas and weigh stations: OpenFreeMap and © OpenStreetMap contributors (ODbL). Wind: NOAA GFS. Radar: NOAA/NWS.</p>
 {f'<p><a class="give" href="{esc(DONATE_URL)}" rel="noopener">Buy the driver who built this a coffee</a></p>' if DONATE_URL else ''}
 </footer></div>{AGO_JS}</body></html>
 """
@@ -266,6 +266,7 @@ def map_html(depth, state=""):
 <button type="button" id="map-all">Show all states</button>
 <button type="button" id="wind-toggle" aria-pressed="true" hidden>Wind animation: on</button></div>
 <div class="maptools layers" role="group" aria-label="Show on the map">
+<label><input type="checkbox" data-radar checked> Radar (rain/snow)</label>
 <label><input type="checkbox" data-layer="truckstop" checked> Truck stops</label>
 <label><input type="checkbox" data-layer="rest" checked> Rest areas</label>
 <label><input type="checkbox" data-layer="weigh" checked> Weigh stations</label>

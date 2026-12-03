@@ -173,6 +173,19 @@
         'text-field': ['concat', ['get', 'name'], '\n', ['get', 'gustText']], 'text-size': 13, 'text-offset': [0, 1.4],
         'text-anchor': 'top', 'text-font': ['Noto Sans Bold']}, paint: {'text-color': '#fff', 'text-halo-color': '#101418', 'text-halo-width': 1.6}});
 
+      // weather radar (NOAA, public domain), refreshed every 5 minutes; under the dots
+      var slot = Math.floor(Date.now() / 300000);
+      map.addSource('radar', {type: 'raster', tileSize: 256, attribution: 'Radar: NOAA/NWS',
+        tiles: ['https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image&t=' + slot]});
+      map.addLayer({id: 'radar', type: 'raster', source: 'radar', paint: {'raster-opacity': 0.55}}, 'zones');
+      setInterval(function () {
+        slot = Math.floor(Date.now() / 300000);
+        var src = map.getSource('radar');
+        if (src && src.setTiles) src.setTiles([src.tiles[0].replace(/t=\d+$/, 't=' + slot)]);
+      }, 300000);
+      var rb = document.querySelector('input[data-radar]');
+      if (rb) rb.addEventListener('change', function () { map.setLayoutProperty('radar', 'visibility', rb.checked ? 'visible' : 'none'); });
+
       function popup(lngLat, html) { new maplibregl.Popup({maxWidth: '320px'}).setLngLat(lngLat).setHTML(html).addTo(map); }
 
       // truck stops, rest areas, weigh stations, truck parking (OpenStreetMap); shown from zoom 5.5
