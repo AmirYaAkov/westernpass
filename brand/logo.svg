@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#101418"/>
+  <!-- wind streaks -->
+  <g fill="none" stroke="#7cc4ff" stroke-width="14" stroke-linecap="round">
+    <path d="M78 132 H300 a34 34 0 1 0 -34 -34"/>
+    <path d="M118 182 H390 a30 30 0 1 1 -30 30"/>
+  </g>
+  <!-- mountains -->
+  <path d="M40 420 L188 214 L250 300 L318 196 L472 420 Z" fill="#e8edf2"/>
+  <path d="M188 214 L222 262 L204 254 L188 272 L172 252 L154 262 Z" fill="#9fb0c0"/>
+  <path d="M318 196 L356 250 L336 242 L318 262 L300 240 L282 250 Z" fill="#9fb0c0"/>
+  <!-- the road over the pass -->
+  <path d="M256 420 C 236 380, 300 360, 280 330 C 266 310, 246 312, 250 300" fill="none" stroke="#f2a33a" stroke-width="22" stroke-linecap="round"/>
+  <path d="M256 420 C 236 380, 300 360, 280 330 C 266 310, 246 312, 250 300" fill="none" stroke="#101418" stroke-width="3" stroke-dasharray="10 12" stroke-linecap="round"/>
+</svg>
