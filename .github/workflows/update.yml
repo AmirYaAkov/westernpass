@@ -3,7 +3,7 @@ name: update
 # GitHub may run scheduled jobs a few minutes late when it is busy; the page shows its own age.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
